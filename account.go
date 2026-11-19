@@ -79,8 +79,23 @@ type AccountSelfProfile struct {
 	MfaEnrolled             bool          `json:"mfa_enrolled"`            // true once TOTP MFA is enrolled
 	ConcurrentSessionCap    int           `json:"concurrent_session_cap"`
 	ConcurrentSessionActive int           `json:"concurrent_session_active"`
-	ProfileCap              *int          `json:"profile_cap"` // null = enterprise
-	ProfileCount            int           `json:"profile_count"`
+	// ConcurrentSessionUsed — sessions in use against ConcurrentSessionCap, as
+	// the server enforces it: the larger of the agent and direct counts below
+	// (a session started with a proxy holds a slot in both, so they are never
+	// added). A new session of the kind whose count reached the cap is refused
+	// (a session with a proxy needs room in both). The same figure as the
+	// concurrent_sessions usage of Limits. nil when a count could not be read,
+	// and from a server older than the field: treat nil as unknown, not as 0
+	// (do not offer a new session on it).
+	ConcurrentSessionUsed *int `json:"concurrent_session_used"`
+	// ConcurrentSessionUsedAgent — open agent sessions holding a slot (paused
+	// ones do not); nil when unread.
+	ConcurrentSessionUsedAgent *int `json:"concurrent_session_used_agent"`
+	// ConcurrentSessionUsedDirect — direct sessions holding a slot, one still
+	// starting included; nil when unread.
+	ConcurrentSessionUsedDirect *int `json:"concurrent_session_used_direct"`
+	ProfileCap                  *int `json:"profile_cap"` // null = enterprise
+	ProfileCount                int  `json:"profile_count"`
 	// ProfileTrashCount — profiles in the Trash. They count toward no limit
 	// (since 2026-10-08): ProfileCap and ProfileCount are both live profiles
 	// only.
@@ -98,7 +113,7 @@ type AccountSelfProfile struct {
 	ProxyCount  int     `json:"proxy_count"`
 	TrialEndsAt *string `json:"trial_ends_at"` // ISO instant the free trial ends or ended; null = not on a trial
 	TrialEnded  bool    `json:"trial_ended"`   // true: the trial is over; sign-in works, sessions need a plan
-	// TrialStatus — the free trial in one word (B-120), sent only while the
+	// TrialStatus — the free trial in one word, sent only while the
 	// server runs its free-trial checks, and always for a trial on hold or one
 	// ended for a disposable address or for reuse (nil otherwise, and from an
 	// older server): "active", "on_hold" (paused for a check: sessions cannot start
@@ -265,6 +280,9 @@ type AccountCredential struct {
 	Sites             []string `json:"sites"`              // host names, e.g. "shop.example.com"
 	IncludeSubdomains bool     `json:"include_subdomains"` // subdomains of Sites match too
 	CreatedAt         string   `json:"created_at"`         // ISO instant
+	// TeamUse is "Teammates may use"; present only on deployments that
+	// enforce it, so nil means the deployment does not send it.
+	TeamUse *bool `json:"team_use,omitempty"`
 }
 
 // ListAccountCredentialsResponse — GET /v1/account/me/credentials.

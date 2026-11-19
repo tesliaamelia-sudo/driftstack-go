@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -196,6 +198,28 @@ func TestEgress_DeleteProxy(t *testing.T) {
 	})
 	if err := client.Egress.DeleteProxy(context.Background(), "apx_1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEgress_DeleteProxyOptions(t *testing.T) {
+	t.Parallel()
+	var got []string
+	var mu sync.Mutex
+	_, client := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got = append(got, r.URL.RawQuery)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	ctx := context.Background()
+	for _, o := range []*DeleteProxyOptions{{Force: true}, {IfUnused: true}, {}, nil} {
+		if err := client.Egress.DeleteProxy(ctx, "apx_1", o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"force=true", "if_unused=true", "", ""}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("queries=%q want %q", got, want)
 	}
 }
 

@@ -829,8 +829,12 @@ type Profile struct {
 	ProxyChoice    string  `json:"proxy_choice"`
 	// Geolocation / StopOnExitIPChange — launch settings that default onto a
 	// session created with this profile when the create omits them.
+	// Explicit geolocation is not applied yet; the session uses the proxy exit location.
 	Geolocation        *ProfileGeolocation `json:"geolocation"`
 	StopOnExitIPChange bool                `json:"stop_on_exit_ip_change"`
+	// TypingSpeed — how fast the AI and smart paste type for this profile.
+	// Nil for natural, and on a server without the typing-speed setting.
+	TypingSpeed *ProfileTypingSpeed `json:"typing_speed,omitempty"`
 	// Revision — moves on every edit. Send it back as ExpectedRevision on
 	// Update to be told (409, code "stale_revision") when another computer
 	// changed the profile first.
@@ -852,6 +856,11 @@ type Profile struct {
 	// follows at the next daily clean-up). nil on a live profile, and from a
 	// server older than the field.
 	PurgesAt *time.Time `json:"purges_at"`
+	// TransferredOutAt — set on the original a transfer left in the sender's
+	// Trash: when it was sent to another account. A timestamp only (it never
+	// names the receiving account); read-only. nil on every other profile, live
+	// ones included, and from a server older than the field.
+	TransferredOutAt *time.Time `json:"transferred_out_at"`
 }
 
 // ProfileGeolocation — a profile's fixed location: latitude/longitude in
@@ -863,8 +872,8 @@ type ProfileGeolocation struct {
 }
 
 // CreateProfileRequest matches the server's create-profile request.
-// When Archetype is omitted the server picks a random iPhone model open for new
-// profiles on your plan; call GET /v1/archetypes instead of hard-coding a device generation.
+// When Archetype is omitted the server picks a randomly chosen iPhone model from
+// those your plan includes that are open for new profiles; call GET /v1/archetypes instead of hard-coding a device generation.
 type CreateProfileRequest struct {
 	Name        string   `json:"name"`
 	Archetype   string   `json:"archetype,omitempty"`
@@ -883,8 +892,23 @@ type CreateProfileRequest struct {
 	// session created with this profile when the create omits them. Nil and
 	// false send nothing: the profile has no fixed location and does not stop
 	// its sessions when their exit IP changes.
+	// Explicit geolocation is not applied yet; the session uses the proxy exit location.
 	Geolocation        *ProfileGeolocation `json:"geolocation,omitempty"`
 	StopOnExitIPChange bool                `json:"stop_on_exit_ip_change,omitempty"`
+	// TypingSpeed — slower typing for the profile's sessions (only on a server
+	// with the typing-speed setting; elsewhere a 400 *BadRequestError whose
+	// Problem["code"] is "typing_speed_not_available"). Nil sends nothing.
+	TypingSpeed *ProfileTypingSpeed `json:"typing_speed,omitempty"`
+}
+
+// ProfileTypingSpeed is a profile's typing speed. Preset is "natural",
+// "slower" (x1.5), "much_slower" (x2.5) or "custom"; Multiplier is what it
+// means (set by the server on a read). Send Multiplier only with "custom":
+// 1.0 to 3.0 with at most two decimals; anything else is a 400
+// *BadRequestError whose Problem["code"] is "invalid_typing_speed".
+type ProfileTypingSpeed struct {
+	Preset     string   `json:"preset"`
+	Multiplier *float64 `json:"multiplier,omitempty"`
 }
 
 // UpdateProfileRequest matches the server's update-profile request.
@@ -921,11 +945,15 @@ type UpdateProfileRequest struct {
 	DefaultProxyID *string `json:"default_proxy_id,omitempty"`
 	// Geolocation — the fixed location a session created with this profile
 	// uses when its create does not send one; ClearGeolocation removes it.
+	// Explicit geolocation is not applied yet; the session uses the proxy exit location.
 	Geolocation *ProfileGeolocation `json:"geolocation,omitempty"`
 	// StopOnExitIPChange — whether a session created with this profile stops
 	// when its exit IP changes, when its create does not say. A pointer, so
 	// false can be sent.
 	StopOnExitIPChange *bool `json:"stop_on_exit_ip_change,omitempty"`
+	// TypingSpeed — the profile's typing speed (see ProfileTypingSpeed);
+	// ClearTypingSpeed sends null instead: back to natural.
+	TypingSpeed *ProfileTypingSpeed `json:"typing_speed,omitempty"`
 	// ExpectedRevision — the Profile.Revision you last read. When the profile
 	// has moved on since (another computer changed it), the update is refused
 	// with a 409 *ConflictError whose Problem["code"] is "stale_revision" and
@@ -943,6 +971,7 @@ type UpdateProfileRequest struct {
 	ClearNotes          bool `json:"-"`
 	ClearDefaultProxyID bool `json:"-"`
 	ClearGeolocation    bool `json:"-"`
+	ClearTypingSpeed    bool `json:"-"`
 }
 
 // MarshalJSON writes the body the server reads: nothing for a field left
@@ -966,6 +995,7 @@ func (r UpdateProfileRequest) MarshalJSON() ([]byte, error) {
 		DefaultProxyID     json.RawMessage `json:"default_proxy_id,omitempty"`
 		Geolocation        json.RawMessage `json:"geolocation,omitempty"`
 		StopOnExitIPChange *bool           `json:"stop_on_exit_ip_change,omitempty"`
+		TypingSpeed        json.RawMessage `json:"typing_speed,omitempty"`
 		ExpectedRevision   *int            `json:"expected_revision,omitempty"`
 	}
 	var err error
@@ -988,6 +1018,9 @@ func (r UpdateProfileRequest) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	if wire.Geolocation, err = clearableField(r.Geolocation, r.ClearGeolocation); err != nil {
+		return nil, err
+	}
+	if wire.TypingSpeed, err = clearableField(r.TypingSpeed, r.ClearTypingSpeed); err != nil {
 		return nil, err
 	}
 	switch {
@@ -1024,6 +1057,7 @@ func (r *UpdateProfileRequest) contradiction() error {
 		{"Notes", r.Notes != nil, r.ClearNotes},
 		{"DefaultProxyID", r.DefaultProxyID != nil, r.ClearDefaultProxyID},
 		{"Geolocation", r.Geolocation != nil, r.ClearGeolocation},
+		{"TypingSpeed", r.TypingSpeed != nil, r.ClearTypingSpeed},
 	} {
 		if f.set && f.clear {
 			return fmt.Errorf("driftstack: UpdateProfileRequest sets both %s and Clear%s; set one", f.name, f.name)

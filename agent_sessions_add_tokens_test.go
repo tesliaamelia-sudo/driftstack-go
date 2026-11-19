@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// POST /v1/agent-sessions/:id/budget (B-043) — the request the SDK puts on the
+// POST /v1/agent-sessions/:id/budget — the request the SDK puts on the
 // wire, the session it answers, and the over-the-cap refusal.
 func TestAgentSessions_AddTokens_PostsExactlyAddTokens(t *testing.T) {
 	t.Parallel()

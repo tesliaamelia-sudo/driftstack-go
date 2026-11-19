@@ -6,30 +6,126 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `DeleteProxy` takes an optional `*DeleteProxyOptions` (2026-11-02, B-4283): `IfUnused`
+  deletes the proxy only if no profile (not counting the Trash) uses it, else the server answers
+  409 `proxy_used_by_profiles` with `profiles_using` and nothing changes; `Force` always deletes
+  and detaches. Both together is a 400. Without options the call is unchanged. A server older than
+  `if_unused` ignores it and deletes anyway.
+- `AgentMessageStillRunning` and `AgentStepsStillRunning`: the `202`
+  `kind: "still-running"` body of a plain (non-streamed) `POST /message` or
+  `POST /steps`, field for field as the published OpenAPI document has them.
+  For code that calls those routes over plain HTTP: `Message` and `RunSteps`
+  read the event stream, which never gets this answer, so they never return
+  it. Types only; no behaviour change.
+- `AgentSession.Viewport` (`*AgentSessionViewport`, json `viewport`, with
+  `Width` and `Height` ints, each a whole number from 1 to 4096): the phone's page viewport for the
+  session in its CSS pixels (window.innerWidth x window.innerHeight, for
+  example 402 x 714), the coordinate space taps and clicks on the live screen
+  are given in, fixed for the session's lifetime. Set only by `Get`; nil until
+  the device has reported it (normally as the session starts), after the
+  session has ended, and from an older server.
+
 ### Documentation
 
-- **`(*ByokAnthropicRequiredError).KeyRejectedReason()`** can be `"organization_disabled"`
-  (2026-10-20): a message refused because Anthropic disabled the organization behind your own key,
-  or because that account has no credit left (`"billing"`), now answers this 502 with
-  `KeyRejected()` true instead of a 500 `*InternalError`. Resolve it with Anthropic or use a key
-  from another organization. The field stays an open string.
+- **`device_not_served` on `AgentSessions.Create` / `Reopen`** (2026-11-02, B-4236): a 503
+  `*FeatureUnavailableError` with `Problem["code"] == "device_not_served"` means no machine can
+  run the session's device soon (none runs it, or every one that does is out of service with no
+  known end). `IsRetryable` is false for it (`retryable: false`, no `until`, no `Retry-After`);
+  nothing was created. Try again later, or use a profile with another device. A machine that runs
+  the device in a maintenance window with a known end still answers `*MaintenanceError`
+  (`IsRetryable` true, `until`, `Retry-After` at most an hour on this create). Before this change
+  both cases could be a `*MaintenanceError`. No SDK code change.
 
-- **`AgentSessions.Message` docs** (2026-10-13): a 503 `*FeatureUnavailableError` with
-  `Problem["code"] == "ai_provider_unavailable"` is temporary (Driftstack's included AI is
-  unavailable; nothing ran): wait `Problem["retry_after_seconds"]` and send the message again
-  with a new idempotency key. The cannot-record-keys advice is for a 503 without a code only.
-- **`FeatureUnavailableError` docs and the `agent_chat` example** (2026-10-18, B-398-b): the type
-  doc names the 503s worth calling again (`dispatch_no_live_node` on Create, `StopUnconfirmed`,
-  `ai_provider_unavailable`), and
-  the example tells the user to wait and resend with a new idempotency key on
-  `ai_provider_unavailable` instead of "AI tasks are unavailable on this deployment".
+- **`TrialEndedError` codes** (2026-10-20, B-414-c): the 402
+  `https://errors.driftstack.dev/trial-ended` can carry, in `Problem["code"]`,
+  `"trial_on_hold"` (the free trial is paused for a check; it has not ended,
+  and the problem's title is `"Free trial on hold"`), `"trial_already_used"`
+  (this email address, sign-in or desktop app already had a free trial) or
+  `"trial_unavailable_email"` (free trials need a permanent email address),
+  beside the paid-plan codes. `errors.Is(err, ErrTrialEnded)` is true for all
+  of them; switch on `Problem["code"]` to tell them apart. The detail stays a
+  sentence you can show. The type comment said only "the free trial has
+  ended".
+
+## [0.8.0] - 2026-10-23
+
+v0.8.0 adds to v0.7.0 and removes no exported name, and every type that was
+comparable in v0.7.0 still is. Upgrading can still reach a v0.7.0 program in
+three ways: a struct of yours that embeds `AgentIntent` is now encoded and
+decoded as `AgentIntent` alone (the first entry under **Changed**);
+`AgentSessions.Close` and `Profiles.Delete` take an optional last argument,
+which breaks a method value or an interface of yours that spells the old
+signature, as new fields break unkeyed struct literals (**Upgrading from
+v0.7.0**); and a session start refused for maintenance is a
+`*MaintenanceError` that the client retries, not an `*UnknownError`
+(**Changed**). Most of the rest of **Changed** is the API's own behaviour (some
+step results and refusals carry a different category or code, the default
+model, some waits), which reaches every SDK version, upgraded or not. Upgrade with
+`go get github.com/driftstackdev/driftstack-go@v0.8.0`.
 
 ### Added
+
+- `AccountProxyMetadata.LastCheck` (`*AccountProxyLastCheck`, json
+  `last_check`): the last check of a saved proxy, whichever check ran it (a
+  quick or full `TestProxy`, or the background re-check), with when it
+  finished, whether the proxy was usable and why not, where it was measured,
+  its timings and whether it is stale. Nil when none has run since the proxy's
+  address, scheme or credentials last changed, and from an older server.
+
+- **Profile typing speed** (2026-10-21): `Profile.TypingSpeed`, `CreateProfileRequest.TypingSpeed`,
+  `UpdateProfileRequest.TypingSpeed` / `ClearTypingSpeed` and `AgentSession.TypingSpeedMultiplier` /
+  `TypingSpeedNote`. Only on a server with the typing-speed setting on; elsewhere the fields are
+  absent and a write that sends `typing_speed` is a 400 `typing_speed_not_available`.
+
+- **`AccountProxyTestResult.InconclusiveKind`** (2026-10-22): a proxy test that reached no
+  result at all now says which kind: `"no_answer"` (nothing came back from the proxy's address;
+  check the host and port, and if your provider only lets listed IP addresses connect, switch it to
+  username and password, as Driftstack does not publish addresses to allowlist) or `"own_side"` (the check
+  could not tell: it failed on Driftstack's side, or nothing came back but not clearly enough to
+  say the proxy gave no answer, for example a name with several addresses; it says nothing either
+  way about the proxy). SOCKS5 quick check only; empty on
+  every other result. Neither refuses a launch.
 
 - **`TeamID` and `TeamName` on `AccountTeamMembership`** (2026-10-19): `Account.Me` team
   entries name the owner's team (`team_<uuid>` and its name). Both are `*string`: nil when the
   owner has no team record, when the name is blank, or when the server left the field out
   because it could not read it. Go cannot tell those apart here.
+- **`AccountCredential.TeamUse`** (`Account.ListCredentials`, 2026-10-20): whether the owner
+  ticked "Teammates may use" for a saved credential. Where a deployment enforces it, a teammate's
+  AI task in the owner's workspace types only the credentials marked `true`; the owner's own
+  tasks type every one. A `*bool`: nil when the deployment does not send it (it is sent only
+  where the rule is enforced) and from an older server.
+- **`ConcurrentSessionUsed`, `ConcurrentSessionUsedAgent` and `ConcurrentSessionUsedDirect`**
+  on `AccountSelfProfile` (`Account.Me`, 2026-10-21): sessions in use against
+  `ConcurrentSessionCap` as the server enforces it, the larger of the agent and direct
+  counts (a session started with a proxy holds a slot in both, so they are never added),
+  the same figure as the `concurrent_sessions` usage of `Account.Limits`. `nil` when a count
+  could not be read and from an older server. `ConcurrentSessionActive` is unchanged
+  (direct sessions only).
+- **`CloseOptions.OnlyIfStale`** (2026-10-21): `Close` sends `?only_if_stale=1`, so the
+  session is closed only when the machine running it reported it and then went quiet for more than 35
+  seconds; otherwise a 409 with `Problem["code"] == "session_not_stale"` and `Problem["liveness"]`
+  `"fresh"` or `"unknown"`, and nothing is closed. `AgentSession` gains `CloseConditions []string`:
+  set the option only when it includes `"only_if_stale"` (an older server ignores it and closes
+  anyway). Without it the request is unchanged.
+
+- **`AgentIntent.Double`** (`RunSteps`) (2026-10-21): true on a "tap" step is a double tap, as
+  on an iPhone, to select a word in a text field (an editable input of type text, search, email,
+  url, tel, password or number, or none; a textarea; an editable area; not inside a link or a
+  button). On any other element, on a field the session cannot confirm is a text field, on a step
+  that would need approval, or on a session whose browser cannot double-tap, the step is not run and
+  nothing is sent. False (the default, omitted on the wire) is one tap.
+
+- **Profile transfer (B-1171, 2026-10-21):** `Profile.TransferredOutAt` is set
+  on the original a transfer leaves in the sender's trash (a timestamp only), null otherwise. A
+  transfer now also carries `folder`, `tags`, `icon` and `note`, and is recorded as the audit
+  actions `profile.transferred_out` / `profile.transferred_in`. New problem codes:
+  `transfer_recipient_not_found` (404 on transfer to an unknown account) and
+  `restore_sent_profile_needs_confirm` (409 on restore, only where the deployment switched the
+  check on). The `transfer_refused` 409's `detail` no longer starts with `transfer_refused: `.
+  `Profiles.Restore(ctx, id, &RestoreProfileOptions{ConfirmCopy: true})` sends `confirm_copy: true` to restore a sent profile anyway (a plain `Restore(ctx, id)` sends no body, as before).
 - **`"agent_sessions:tabs"`** can appear as `RateLimitBucket.BucketKey` in
   `Account.RateLimits` (2026-10-18): the tab calls
   (`POST /v1/agent-sessions/:id/tabs`) count against their own limit, with the
@@ -39,12 +135,12 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
 - **`NetworkDetail` on `CreateAgentSessionRequest` and `LaunchProfileRequest`** (2026-10-16): ask
   for a session's network request detail (headers, timing, sizes, redirects). Default false; where
   the deployment does not offer it, true is refused with a 400 (code `"network_detail_not_offered"`).
-  `AgentSession.NetworkDetail` (`Requested`, `Served`, `Reason`) is set on `Get` and the `Create`
+  `AgentSession.NetworkDetail` (an `*AgentSessionNetworkDetail`: `Requested`, `Served`, `Reason`) is set on `Get` and the `Create`
   answer.
 - **`AgentIntentResult.Count` and `AgentIntentResult.Page`** (2026-10-15): a successful
   "extract" by Selector with All, Index, Attribute or Property carries `Count`, how many elements
   matched (at most 1,000); when enabled on the deployment, a successful row of `RunSteps` carries
-  `Page` (`URL`, `Title`), the page the session last reported when that step's result arrived. Both are nil on a replay of an
+  `Page` (an `*AgentStepPage`: `URL`, `Title`), the page the session last reported when that step's result arrived. Both are nil on a replay of an
   Idempotency-Key: Driftstack returns them once and never stores them.
 - **`AgentMessageResponse.OwnKeyFallbackReason`** (2026-10-16). On an account
   whose AI source is automatic, a `plan-executed`, `clarify`, `refuse` or
@@ -60,8 +156,9 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   Nothing was created, and sessions already running are not affected. `Until`
   is when the window ends (ISO 8601, UTC) and `RetryAfterSeconds` how long
   until then (the `Retry-After` header carries the same); send the same request
-  again then — the same idempotency key is safe to reuse. `IsRetryable` returns
-  true.
+  again then — the same idempotency key is safe to reuse. `Code` is
+  `"maintenance"`; `Retryable` is true unless the server says otherwise, and
+  `IsRetryable` returns true.
 
 - **`Account.Limits`** (2026-10-13): `GET /v1/account/limits` in one read:
   each rate-limit bucket (`plan`, `override`, `effective`, `source`) and the
@@ -174,12 +271,12 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   carry the step without them, and the `Summary` says only how many were read.
   `All` beside `Body` or a `Property` on an `extract` is a 400 naming the
   field; on any other step it is ignored.
-- **`AccountSelfProfile.TrialStatus` (2026-10-09, B-120).** The free trial in
+- **`AccountSelfProfile.TrialStatus` (2026-10-09).** The free trial in
   one word (`*string`, wire `trial_status`): `active`, `on_hold` (paused for a
   check), `used`, `unavailable_email` or `ended`. Sent only while the server
   runs its free-trial checks, and always for a trial on hold, one ended for a
-  disposable address (`unavailable_email`) or one ended for reuse (`used`,
-  B-1262); nil otherwise and from an older server.
+  disposable address (`unavailable_email`) or one ended for reuse (`used`);
+  nil otherwise and from an older server.
 
 - **The Trash: kept 7 days, counts toward no limit, restores are limited
   (2026-10-08).** A deleted profile stays in the trash for at least 7 days
@@ -248,7 +345,8 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   `nil` while the session has not ended. A closed session whose reason has
   no sentence of its own gets a generic one. The wording may change: branch on
   `ClosedReason`. A `409` for a closed session carries it beside
-  `closed_reason`.
+  `closed_reason`: `(*ConflictError).ClosedReasonDetail()` returns it (empty
+  for a paused session and from an older server).
 - **`AgentSessions.AddTokens(ctx, id, addTokens)`: add tokens to a running
   session.** `POST /v1/agent-sessions/{id}/budget` adds `addTokens` to the
   session's `token_budget_total` and `token_budget_remaining` in one step, so a
@@ -297,7 +395,7 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
 
 - **Delete a profile permanently in one call: `Profiles.Delete(ctx, id, &DeleteProfileOptions{Permanent: true})`.**
   Additive: `Delete` takes an optional `*DeleteProfileOptions`, so existing
-  calls compile unchanged and still move the profile to the trash, where it
+  calls compile unchanged (a method value or an interface that spells the old signature is the exception: see **Upgrading from v0.7.0**) and still move the profile to the trash, where it
   is kept for 7 days and counts toward no limit. With `Permanent: true` the
   request carries `?permanent=true`: a live profile is moved to the trash and
   purged, a trashed one is purged, and it cannot be undone.
@@ -450,7 +548,8 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   AI is shown such frames when it looks at the page, and a step you send with
   `RunSteps` may name one by that selector path; `ListFrames` lists numbered
   frames only for now. `FramePath` (`[]FrameLevel`) holds every path level
-  by level — `FrameAt(0)`, `FrameBySelector("checkout-form >>> iframe")`. A
+  by level — `FrameAt(0)`, `FrameBySelector("checkout-form >>> iframe")`;
+  `IsSelector()` says a level is a selector. A
   step read from an answer holds its path in exactly one of them: `Frame` when
   every level is a position (read exactly as before), `FramePath` when a level
   is a selector, so editing `Frame` on a step you read and sending it back
@@ -463,7 +562,92 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   already was not. As before, decoding into an `AgentIntent` that already
   holds values keeps the fields the JSON does not name.
 
+- **Say why you close a session (2026-10-07): `AgentSessions.Close(ctx, id, driftstack.CloseOptions{Reason: "user_stop"})`,
+  read back as `AgentSession.CustomerCloseReason`.** `Close` takes an optional
+  `CloseOptions`, so existing calls compile unchanged and send the request they
+  always sent (a method value or an interface that spells the old signature
+  is the exception: see **Upgrading from v0.7.0**). `Reason` is one of
+  `user_stop`, `new_chat`, `opened_other_chat`,
+  `chat_deleted`, `signed_out`, `switched_account` or `app_quit`; any other
+  value is refused with a 400 and the session is not closed. An empty `Reason`
+  sends none, and a server older than the parameter ignores it. Only the call
+  that actually closes the session records it. `AgentSession.CustomerCloseReason`
+  (`*string`) is nil while the session runs, when it ended another way, when no
+  reason was stated, and on older servers; read a value you do not recognise as
+  nil.
+
+- **`AgentUsage` adds up the whole turn: `TurnModelCalls`, `TurnInputTokens`,
+  `TurnCacheReadTokens`, `TurnCacheWriteTokens`, `TurnOutputTokens` and
+  `TurnBudgetDebitedTokens`** (all `*int`). `AnthropicInputTokens` is the
+  prompt of one model call, the one that made the turn's first plan, not the
+  turn; the `Turn*` fields count every model call of the turn.
+  `TurnBudgetDebitedTokens` is what the turn took from the session's token
+  budget, the per-turn cost figure to read. Set on turns the AI planned; nil
+  on other turns and from an older server.
+
+- **A `scroll` can go sideways or by a named amount (preview).** On an account
+  the preview is switched on for, `Direction` also takes `"left"` and
+  `"right"` (a page wider than the screen), and `AgentIntent.Amount` says how
+  far in words instead of `AmountPx`: `"one_screen"` (a little less than one
+  screen), `"to_top"` (with `"up"` only) or `"to_bottom"` (with `"down"`
+  only). Never set both. On any other account a `"left"` or `"right"` scroll
+  is not run, as before, and an `Amount` set to one of those words is refused
+  with a 400 naming `steps.<i>.amount`.
+
+- **A `wait` can end on the page address: `Condition` `"url_matches"`
+  (preview).** On an account the preview is switched on for, a `wait` with
+  `Condition: "url_matches"` ends once the page address contains `URL`,
+  exactly as written (case counts; plain text, never a pattern; as the browser
+  writes the address: printable ASCII, a space or any other character
+  percent-encoded; 1 to 4,096 characters; never beside `Selector` or
+  `Frame`). On any other account the step is not run, as before.
+
+- **`AccountProxyMetadata.NarrowedBy` (new field).** A narrow proxy row
+  (`MemberView` true) may say why it is narrow: `"team_member"` (a team
+  member, who may not launch through the team's proxies) or `"key_scope"` (a
+  key without `account_owner`; the ID still works as a `ProxyID`). Sent only
+  when the server turns read-key listing on. Empty from a server that does not
+  send it, which narrows rows for team members only: read empty as
+  `"team_member"`. No method changed, and `ListProxies` still needs a key with
+  the `account_owner` scope.
+
 ### Changed
+
+- **A struct of yours that embeds `AgentIntent` (or `*AgentIntent`) is now encoded and decoded as
+  `AgentIntent` alone, and your own fields are left out.** `AgentIntent` now
+  has `MarshalJSON` and `UnmarshalJSON` methods (they write and read
+  `FramePath`), and `encoding/json` uses a method promoted from an embedded
+  field for the whole struct. Nothing stops compiling and no error is
+  returned: ``struct { driftstack.AgentIntent; Extra string `json:"extra"` }``
+  with `Kind` `"tap"` and `Selector` `"#a"` encodes as
+  `{"kind":"tap","selector":"#a"}`, where v0.7.0 also wrote `"extra"`, and
+  decoding `{"kind":"tap","extra":"x"}` into it leaves `Extra` empty. This
+  reaches you only if you encode or decode such a struct yourself; the SDK's
+  own methods send and read `AgentIntent` values directly. To keep your
+  fields, give the field a name (`Step driftstack.AgentIntent`), which nests
+  the step under that name, or write `MarshalJSON` and `UnmarshalJSON` for your
+  struct that handle the two parts separately.
+
+- **Step results while the browser cannot be reached** (2026-10-19): a step that
+  needs something the browser must first say it can do (a read of a field's live value
+  (`property`), emptying a field, answering a dialog or a sign-in prompt, a tap at a point), on the
+  page itself, sent while the session's browser cannot be reached or has not yet said what it can
+  do after reconnecting (an API restart, a reconnect, a shutdown), used to fail with
+  `diagnosis.category` `invalid_request`, not retryable. It now fails as a step that could not be
+  sent: `session_error`, `retryable: true` (`retryable: false` on an ended session), so wait about
+  10 seconds and send it again. A list of steps that could not be checked for secrets in time
+  because the server was busy or restarting is answered the same way. A program that branched on
+  `invalid_request` for these cases now sees `session_error`; cap your retries.
+
+- **More step results while the browser cannot be reached** (2026-10-20): the same
+  answer (`session_error`, `retryable: true`; `retryable: false` on an ended session) now covers a
+  swipe, a choice from a list, and a step that names an embedded `frame` (at `POST /steps` and while
+  the steps run), which used to fail with `invalid_request` at that moment. A step naming a `frame`
+  while the page's frames could not be listed yet, on a browser that can list them, now fails with
+  `condition_not_met`, `retryable: true` (it was `invalid_request`). The frame list
+  (`GET /v1/agent-sessions/{id}/frames`) answers `409` `frames_not_listed` (`retryable: true`)
+  instead of `frames_unsupported` while the browser cannot be asked. A step wrong on its own is
+  refused as before.
 
 - **The default agent-session model is Claude Sonnet 5.5 (2026-10-12).** A
   session created with an empty `Model` now runs `"claude-sonnet-5-5"` (it was
@@ -541,6 +725,27 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   number as read. `Summary` is unchanged. Check `Withheld` before reading
   `Value`: that `null` says nothing about the page. A read tried again usually
   returns it.
+- **A session start refused for maintenance is a `*MaintenanceError`, and the
+  client retries it.** v0.7.0 has no type for the 503 the API sends when every
+  machine that could run a new session is in a booked maintenance window, so
+  it returns an `*UnknownError` (`Status` 503) that `IsRetryable` reports
+  false. v0.8.0 returns a `*MaintenanceError` (see **Added**), `IsRetryable`
+  reports true, and the client's own retry loop sends a request that carries
+  an Idempotency-Key again, up to `RetryConfig.MaxRetries` times (3 by
+  default, waiting under 2 seconds in all), before it returns the error; a request
+  without a key is still sent once. A program that matched `*UnknownError`
+  with `Status` 503 here: match `*MaintenanceError` or `ErrMaintenance`, and
+  send the request again after `Until`.
+
+### Deprecated
+
+- **`ListArchetypesResponse.DefaultArchetypeID` and `PublicArchetype.IsDefault`.**
+  There is no default device. `IsDefault` is false on every entry, and
+  `DefaultArchetypeID` names one model open for new profiles (empty when none
+  is) but is not what a create gets: ignore both. A profile created without
+  an `Archetype` (`CreateProfileRequest`) gets a randomly chosen iPhone model
+  from those your plan includes that are open for new profiles, and keeps it.
+  Both fields stay and are still decoded.
 
 ### Fixed
 
@@ -554,16 +759,59 @@ follows [SemVer](https://semver.org/spec/v2.0.0.html).
   with a `defer` (returning on an error past that point, so the close runs).
   No code changed.
 
-### Changed
+- **The README and the `quickstart`, `goroutine_pool`, `scraping_pipeline` and
+  `agent_chat` examples wait for `IsReady()`.** They waited while `Status`
+  was `"provisioning"`, which an agent session never reads (it is `"active"`
+  from the moment it is created), so they went on at once without waiting
+  for the browser. Code copied from them: wait for `IsReady()` instead, and
+  stop when `Status` is `"closed"` (`ClosedReason` says why). The README's
+  error example and `error_handling` now create an agent session with a
+  `ProxyID` and an idempotency key. No code in the package changed.
 
-- **`AccountProxyMetadata.NarrowedBy` (new field).** A narrow proxy row
-  (`MemberView` true) may say why it is narrow: `"team_member"` (a team
-  member, who may not launch through the team's proxies) or `"key_scope"` (a
-  key without `account_owner`; the ID still works as a `ProxyID`). Sent only
-  when the server turns read-key listing on. Empty from a server that does not
-  send it, which narrows rows for team members only: read empty as
-  `"team_member"`. No method changed, and `ListProxies` still needs a key with
-  the `account_owner` scope.
+### Documentation
+
+- **`(*ByokAnthropicRequiredError).KeyRejectedReason()`** can be `"organization_disabled"`
+  (2026-10-20): a message refused because Anthropic disabled the organization behind your own key,
+  or because that account has no credit left (`"billing"`), now answers this 502 with
+  `KeyRejected()` true instead of a 500 `*InternalError`. Resolve it with Anthropic or use a key
+  from another organization. The field stays an open string.
+
+- **`AgentSessions.Message` docs** (2026-10-13): a 503 `*FeatureUnavailableError` with
+  `Problem["code"] == "ai_provider_unavailable"` is temporary (Driftstack's included AI is
+  unavailable; nothing ran): wait `Problem["retry_after_seconds"]` and send the message again
+  with a new idempotency key. The cannot-record-keys advice is for a 503 without a code only.
+- **`FeatureUnavailableError` docs and the `agent_chat` example** (2026-10-18): the type
+  doc names the 503s worth calling again (`dispatch_no_live_node` on Create, `StopUnconfirmed`,
+  `ai_provider_unavailable`), and
+  the example tells the user to wait and resend with a new idempotency key on
+  `ai_provider_unavailable` instead of "AI tasks are unavailable on this deployment".
+
+### Upgrading from v0.7.0
+
+Two methods gained an optional last argument:
+
+- **`AgentSessions.Close`** is now
+  `Close(ctx context.Context, agentSessionID string, opts ...CloseOptions) error`.
+- **`Profiles.Delete`** is now
+  `Delete(ctx context.Context, profileID string, opts ...*DeleteProfileOptions) error`.
+
+Every call compiles and behaves as before. What stops compiling is code that
+spells the old signature: a method value stored in a variable or field of type
+`func(context.Context, string) error` (`f = client.AgentSessions.Close`), or
+an interface of your own with `Close(context.Context, string) error` or
+`Delete(context.Context, string) error` that `*AgentSessionsResource` or
+`*ProfilesResource` must satisfy (a test double, say). The compiler names each
+such line. To fix one, add the optional argument to your type
+(`func(context.Context, string, ...driftstack.CloseOptions) error`, or
+`...*driftstack.DeleteProfileOptions` for `Delete`), or wrap the call in a
+function of the old shape:
+`func(ctx context.Context, id string) error { return client.AgentSessions.Close(ctx, id) }`.
+
+A struct literal without field names, such as `ListAgentSessionsQuery{50, ""}`,
+stops compiling for every struct that gained a field (among them
+`ListAgentSessionsQuery`, `AccountProxyMetadata` and `AgentSession`): name the
+fields. No type that was comparable in v0.7.0 stopped being comparable, and no
+exported name was removed.
 
 ## [0.7.0] - 2026-10-04
 

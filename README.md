@@ -69,7 +69,11 @@ func main() {
             log.Fatal(err)
         }
         if s.Status == "closed" {
-            log.Fatal("the session closed before its browser was ready")
+            reason := "unknown"
+            if s.ClosedReason != nil {
+                reason = *s.ClosedReason
+            }
+            log.Fatal("The session did not start: " + reason)
         }
         if s.IsReady() {
             break
@@ -85,6 +89,26 @@ func main() {
     log.Printf("%s: %s", reply.Kind, reply.Answer)
 }
 ```
+
+### AI or manual: the `Mode` field
+
+`Mode` is optional (left empty it is not sent) and the server defaults it to
+`"ai"`: the AI drives the browser, and the session refuses taps and typing from
+the desktop app (`409`, "input-event requires mode='manual' or 'pair'"). You
+can **Watch** it in the app, but tapping the screen does nothing until someone
+switches it to Manual in the session window. A program that starts a session
+for a person to drive themselves should create it in `manual` mode:
+
+```go
+session, err := client.AgentSessions.Create(ctx, &driftstack.CreateAgentSessionRequest{
+    Mode:    "manual",
+    ProxyID: "<proxy id>",
+}, nil)
+// Open it in the desktop app (Sessions → Watch, or driftstack://session/open?session_id=<id>) and tap.
+```
+
+`manual` works on every plan, the trial included. A manual session runs no AI
+turns: `Message` records your note and answers `Kind == "logged-manual"`.
 
 ## Resources
 
@@ -143,7 +167,7 @@ The full hierarchy lives in `errors.go`; the URI → type mapping is in `error_m
 
 ## Retry
 
-Default: 3 retries with exponential backoff and full jitter. Honours `Retry-After`. Retryable: `*TransportError`, `*RateLimitError`, and `*InternalError` — the plain 500. Other typed errors propagate immediately, and so do the other 5xx kinds such as `*DriverError` (502), where retrying an idempotent call would not help. This is the same set the TypeScript and Python SDKs retry; `IsRetryable` is the exported predicate the loop uses.
+Default: 3 retries with exponential backoff and full jitter, only for a request that is safe to send again (GET, PUT, DELETE, or a POST/PATCH with a non-blank idempotency key); the streamed `Message`, `RunSteps` and `Transcript` calls are always sent once. Honours `Retry-After` on `*RateLimitError`. Retryable: `*TransportError`, `*RateLimitError`, `*InternalError` — the plain 500 — `*SessionNotReadyError` and `*MaintenanceError`. Other typed errors propagate immediately, and so do the other 5xx kinds such as `*DriverError` (502), where retrying an idempotent call would not help. This is the same set the TypeScript and Python SDKs retry; `IsRetryable` is the exported predicate the loop uses.
 
 ```go
 client := driftstack.New(
@@ -307,6 +331,8 @@ A complete stdlib-only receiver lives in [`examples/webhook_receiver`](examples/
 
 - [`quickstart`](examples/quickstart/main.go) — run an agent session through one of your saved proxies: create, wait until it is ready, give it a task, close.
 - [`agent_chat`](examples/agent_chat/main.go) — run an AI task: create, wait until ready, send a task with live progress, handle each result kind (answer, notice, approvals), close.
+- [`claude_tool_loop`](examples/claude_tool_loop/main.go) — an outside model drives a session: Claude tool use with two tools (run steps, read the page state); the program creates and closes the session.
+- [`openai_tool_loop`](examples/openai_tool_loop/main.go) — the same loop with OpenAI function calling.
 - [`profile_management`](examples/profile_management/main.go) — persistent profiles: create, update, clone, iterate, delete.
 - [`pagination`](examples/pagination/main.go) — cursor pagination over list endpoints.
 - [`billing_flow`](examples/billing_flow/main.go) — billing state, checkout session, portal session.

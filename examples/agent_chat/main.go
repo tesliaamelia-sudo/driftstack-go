@@ -175,9 +175,14 @@ func run() int {
 		return reportError(err)
 	}
 
-	// The agent stops BEFORE a purchase, a payment or an account deletion and
-	// waits for approval. Approve by sending the very next message with the
-	// approvals.
+	// Whether the agent stops before a purchase, a payment or an account
+	// deletion depends on the account's purchase_check_mode: "always" stops
+	// before every one it recognises; "smart" lets through only a one-off
+	// purchase or payment you asked for with the amount named (deletions,
+	// subscriptions, anything recurring, another currency or a higher amount
+	// still stop); "never" does not stop to ask (past a per-task limit on such
+	// steps the turn ends with a failed step). When it does stop, approve by
+	// sending the very next message with the approvals.
 	var pending []driftstack.ConsequentialActionApproval
 	for _, r := range results {
 		if r.Kind == "confirmation_required" {

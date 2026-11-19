@@ -144,8 +144,17 @@ func (e *ForbiddenError) RequiresOwnKey() bool {
 	return v
 }
 
-// Model returns the model that was refused when RequiresOwnKey is true, and
-// "" otherwise.
+// NotOnCredits reports the other model refusal: the turn is paid from your
+// plan's included allowance and the rate card in force does not cover the
+// chosen model. Choose another model (or, where your plan allows it, run this
+// one on your own key). False for every other 403.
+func (e *ForbiddenError) NotOnCredits() bool {
+	v, _ := e.Problem["not_on_credits"].(bool)
+	return v
+}
+
+// Model returns the model that was refused when RequiresOwnKey or
+// NotOnCredits is true, and "" otherwise.
 func (e *ForbiddenError) Model() string {
 	v, _ := e.Problem["model"].(string)
 	return v
@@ -796,9 +805,15 @@ func (e *AiCreditsExhaustedError) Is(target error) bool {
 	return target == ErrAiCreditsExhausted
 }
 
-// TrialEndedError — 402: the account's free trial has ended, so it cannot start
-// a session until it chooses a plan. Every other call keeps working, and the
-// account keeps its profiles, proxies and settings.
+// TrialEndedError — 402: the account cannot start a session until it chooses a
+// plan. Every other call keeps working. Problem["code"] says why: absent when
+// the free trial has ended; "trial_on_hold" when the free trial is paused for a
+// check (it has not ended; the title is "Free trial on hold");
+// "trial_already_used" when this email address, sign-in or desktop app already
+// had a free trial; "trial_unavailable_email" when free trials need a permanent
+// email address; "plan_ended", "payment_failed", "subscription_paused",
+// "workspace_plan_ended" or "workspace_payment_failed" for a paid plan that
+// ended or is paused. The detail is a sentence you can show your user.
 type TrialEndedError struct{ apiError }
 
 func (e *TrialEndedError) Is(target error) bool { return target == ErrTrialEnded }

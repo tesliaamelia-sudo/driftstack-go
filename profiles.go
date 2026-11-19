@@ -199,16 +199,35 @@ func (r *ProfilesResource) ListTrash(ctx context.Context) (*ProfilesTrashList, e
 // number) or QuotaCodeRestoreCap (the plan's restores are used up;
 // NextRestoreAt says when the next one is available). A refused restore
 // changes nothing and uses none of the plan's restores.
-func (r *ProfilesResource) Restore(ctx context.Context, profileID string) (*Profile, error) {
+//
+// A profile that was sent to another account (TransferredOutAt set) restores
+// as a second copy here; the other account keeps theirs. Where the deployment
+// has its confirm check switched on, such a restore is a 409 with
+// Problem["code"] == "restore_sent_profile_needs_confirm" (nothing was restored
+// and no restore was used). Pass &RestoreProfileOptions{ConfirmCopy: true} to
+// restore it anyway; without it (or with a nil option) no body is sent.
+func (r *ProfilesResource) Restore(ctx context.Context, profileID string, opts ...*RestoreProfileOptions) (*Profile, error) {
 	var out Profile
-	if err := r.client.do(ctx, requestOptions{
+	req := requestOptions{
 		method: "POST",
 		path:   "/v1/profiles/" + url.PathEscape(profileID) + "/restore",
 		out:    &out,
-	}); err != nil {
+	}
+	if len(opts) > 0 && opts[0] != nil && opts[0].ConfirmCopy {
+		req.body = map[string]bool{"confirm_copy": true}
+	}
+	if err := r.client.do(ctx, req); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// RestoreProfileOptions are the optional settings of ProfilesResource.Restore.
+type RestoreProfileOptions struct {
+	// ConfirmCopy restores a profile that was sent to another account anyway,
+	// as a second copy here (sent as the body {"confirm_copy": true}). A
+	// deployment without the confirm check ignores it.
+	ConfirmCopy bool
 }
 
 // Purge permanently deletes a trashed profile now, instead of at the end of
@@ -237,7 +256,7 @@ func (r *ProfilesResource) Purge(ctx context.Context, profileID string) error {
 // resource starts an iPhone Safari session and routes its traffic through the
 // saved proxy you name.
 //
-// NetworkDetail (B-844) asks for the session's network request detail, as
+// NetworkDetail asks for the session's network request detail, as
 // CreateAgentSessionRequest.NetworkDetail does; where the deployment does not
 // offer it, or the launch does not run through one of your proxies, the
 // launch is refused with a 400 (code "network_detail_not_offered").

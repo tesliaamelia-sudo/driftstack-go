@@ -11,24 +11,27 @@ import (
 func TestAccount_Me(t *testing.T) {
 	t.Parallel()
 	body := map[string]any{
-		"id":                        "acc_00000000-0000-4000-8000-000000000001",
-		"email":                     "alice@driftstack.local",
-		"name":                      "Alice",
-		"tier":                      "api_builder",
-		"status":                    "active",
-		"timezone":                  "Europe/Amsterdam",
-		"slug":                      "alice-co",
-		"region":                    "eu",
-		"avatar_url":                "https://r2.example/avatars/alice.png?sig=...",
-		"avatar_source":             "user",
-		"mfa_enrolled":              true,
-		"concurrent_session_cap":    8,
-		"concurrent_session_active": 2,
-		"profile_cap":               50,
-		"profile_count":             7,
-		"profile_trash_count":       2,
-		"profile_restores_used":     1,
-		"profile_restores_limit":    10,
+		"id":                             "acc_00000000-0000-4000-8000-000000000001",
+		"email":                          "alice@driftstack.local",
+		"name":                           "Alice",
+		"tier":                           "api_builder",
+		"status":                         "active",
+		"timezone":                       "Europe/Amsterdam",
+		"slug":                           "alice-co",
+		"region":                         "eu",
+		"avatar_url":                     "https://r2.example/avatars/alice.png?sig=...",
+		"avatar_source":                  "user",
+		"mfa_enrolled":                   true,
+		"concurrent_session_cap":         8,
+		"concurrent_session_active":      2,
+		"concurrent_session_used":        3,
+		"concurrent_session_used_agent":  3,
+		"concurrent_session_used_direct": 2,
+		"profile_cap":                    50,
+		"profile_count":                  7,
+		"profile_trash_count":            2,
+		"profile_restores_used":          1,
+		"profile_restores_limit":         10,
 		"teams": []map[string]any{
 			{
 				"owner_account_id": "acc_00000000-0000-4000-8000-000000000099",
@@ -82,6 +85,12 @@ func TestAccount_Me(t *testing.T) {
 	if got.Teams[0].TeamName == nil || *got.Teams[0].TeamName != "Growth team" {
 		t.Errorf("team_name=%v", got.Teams[0].TeamName)
 	}
+	// The plan-limit figure (the larger door count) and both counts.
+	if got.ConcurrentSessionUsed == nil || *got.ConcurrentSessionUsed != 3 ||
+		got.ConcurrentSessionUsedAgent == nil || *got.ConcurrentSessionUsedAgent != 3 ||
+		got.ConcurrentSessionUsedDirect == nil || *got.ConcurrentSessionUsedDirect != 2 {
+		t.Errorf("used=%v agent=%v direct=%v", got.ConcurrentSessionUsed, got.ConcurrentSessionUsedAgent, got.ConcurrentSessionUsedDirect)
+	}
 }
 
 func TestAccount_Me_NullableFields(t *testing.T) {
@@ -124,6 +133,10 @@ func TestAccount_Me_NullableFields(t *testing.T) {
 	}
 	if got.ProfileCap != nil {
 		t.Errorf("profile_cap should be nil for enterprise/unmetered")
+	}
+	// A server older than the session-used fields sends none: nil, never 0.
+	if got.ConcurrentSessionUsed != nil || got.ConcurrentSessionUsedAgent != nil || got.ConcurrentSessionUsedDirect != nil {
+		t.Errorf("absent session-used fields should be nil")
 	}
 	if len(got.Teams) != 0 {
 		t.Errorf("teams should be empty")

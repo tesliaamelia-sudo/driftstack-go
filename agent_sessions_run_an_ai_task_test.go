@@ -389,6 +389,21 @@ func TestControlAnOrdinary403IsNotMistakenForTheOwnKeyRefusal(t *testing.T) {
 	if forbidden.RequiresOwnKey() || forbidden.Model() != "" {
 		t.Errorf("RequiresOwnKey=%v Model=%q", forbidden.RequiresOwnKey(), forbidden.Model())
 	}
+	if forbidden.NotOnCredits() {
+		t.Errorf("NotOnCredits=true on an ordinary 403")
+	}
+}
+
+func TestAModelTheIncludedAllowanceDoesNotCoverIsANotOnCreditsRefusal(t *testing.T) {
+	t.Parallel()
+	err := errorFromResponse(403, []byte(`{"type":"https://errors.driftstack.dev/forbidden","title":"Forbidden","status":403,"not_on_credits":true,"model":"claude-sonnet-5"}`), "")
+	var forbidden *ForbiddenError
+	if !errors.As(err, &forbidden) {
+		t.Fatalf("err=%T %v", err, err)
+	}
+	if !forbidden.NotOnCredits() || forbidden.RequiresOwnKey() || forbidden.Model() != "claude-sonnet-5" {
+		t.Errorf("NotOnCredits=%v RequiresOwnKey=%v Model=%q", forbidden.NotOnCredits(), forbidden.RequiresOwnKey(), forbidden.Model())
+	}
 }
 
 func TestIdempotencyAndAIControlConflictsAreToldApartAndMalformedFieldsReadAsAbsent(t *testing.T) {

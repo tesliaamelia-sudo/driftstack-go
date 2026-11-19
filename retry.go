@@ -36,9 +36,9 @@ func DefaultRetry() RetryConfig {
 	}
 }
 
-// withRetry runs fn with retries per cfg. Retries TransportError +
-// InternalError (5xx) + RateLimitError; every other typed Driftstack error
-// propagates immediately. Honours Retry-After when the error is a RateLimitError.
+// withRetry runs fn with retries per cfg, for every error IsRetryable accepts;
+// every other typed Driftstack error propagates immediately. Honours Retry-After
+// when the error is a RateLimitError.
 //
 // ctx cancellation aborts the retry loop between attempts —
 // long-running attempts are cancelled by the inner fn.

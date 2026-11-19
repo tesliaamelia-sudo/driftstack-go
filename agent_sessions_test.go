@@ -467,6 +467,36 @@ func TestAgentSessions_CloseWithReason(t *testing.T) {
 	}
 }
 
+// OnlyIfStale rides as ?only_if_stale=1, beside a reason or alone;
+// false, nothing new is sent.
+func TestAgentSessions_CloseOnlyIfStale(t *testing.T) {
+	t.Parallel()
+	var got []string
+	_, client := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.RawQuery)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	for _, o := range []CloseOptions{
+		{OnlyIfStale: true},
+		{Reason: "user_stop", OnlyIfStale: true},
+		{Reason: "user_stop"},
+		{OnlyIfStale: false},
+	} {
+		if err := client.AgentSessions.Close(context.Background(), "agt_1", o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"only_if_stale=1", "only_if_stale=1&reason=user_stop", "reason=user_stop", ""}
+	if len(got) != len(want) {
+		t.Fatalf("queries = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("queries = %q, want %q", got, want)
+		}
+	}
+}
+
 // LK.3 — POST /v1/agent-sessions/:id/livekit-token. Returns the
 // same LiveKitInfo shape that AgentSession.LiveKit carries.
 func TestAgentSessions_LivekitToken(t *testing.T) {

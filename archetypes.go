@@ -8,6 +8,12 @@ type PublicArchetype struct {
 	DisplayLabel string `json:"display_label"`
 	Device       string `json:"device"`
 	IOSVersion   string `json:"ios_version"`
+	// IOSDisplay is the iOS version to show a person (for example "26.5"). From
+	// iOS 26 on, Safari freezes the OS token in its user agent at 18.x, so
+	// IOSVersion no longer names the version the phone runs. Empty from an older
+	// server and when IOSVersion already is that version: show IOSVersion. Match
+	// and filter on ID or IOSVersion, never on this.
+	IOSDisplay string `json:"ios_display,omitempty"`
 	// SafariVersion is always a Safari release. On a Chrome entry it is the
 	// Safari release Chrome for iPhone is built on, never the Chrome version:
 	// that is BrowserVersion.
@@ -22,12 +28,20 @@ type PublicArchetype struct {
 	// server and on an "other" entry.
 	BrowserVersion string `json:"browser_version,omitempty"`
 	Status         string `json:"status"`
-	IsDefault      bool   `json:"is_default"`
+	// Deprecated: there is no default device; IsDefault is false on every entry.
+	IsDefault bool `json:"is_default"`
+	// Served says whether a new profile or session naming this device can be
+	// created right now (open for new profiles and not known to be run by no
+	// connected machine; true also while no machine is connected). Only on a
+	// request sent with an API key; nil without one, from a server older than
+	// the field, or where it is not switched on yet.
+	Served *bool `json:"served,omitempty"`
 }
 
 // ListArchetypesResponse contains the complete public catalog. DefaultArchetypeID is
 // deprecated: there is no default device (see GET /v1/archetypes).
 type ListArchetypesResponse struct {
+	// Deprecated: there is no default device; this is not what a create without an Archetype gets.
 	DefaultArchetypeID string            `json:"default_archetype_id"`
 	Data               []PublicArchetype `json:"data"`
 }

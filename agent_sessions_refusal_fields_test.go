@@ -72,7 +72,7 @@ func TestAClosedSessionSaysClosedAndWhySoNoSecondCallIsNeeded(t *testing.T) {
 	if conflict.SessionStatus() != "closed" || conflict.ClosedReason() != "budget-exhausted" {
 		t.Errorf("SessionStatus=%q ClosedReason=%q", conflict.SessionStatus(), conflict.ClosedReason())
 	}
-	// 2026-10-07 (B-043): and the same reason as a sentence a person can read.
+	// 2026-10-07: and the same reason as a sentence a person can read.
 	if conflict.ClosedReasonDetail() != "The browser running this session stopped unexpectedly. Reopen the session to continue." {
 		t.Errorf("ClosedReasonDetail=%q", conflict.ClosedReasonDetail())
 	}
@@ -223,7 +223,7 @@ func TestBillingANewerReasonAndNoKeyAtAllAreEachToldApart(t *testing.T) {
 	}
 }
 
-// B-304 (2026-10-12): a session's history fills up; the answer before the
+// 2026-10-12: a session's history fills up; the answer before the
 // close says how much is left, and the 409 after it says the history was full.
 func TestANearlyFullHistoryReachesTheProgramAndAnOlderServerSendsNeither(t *testing.T) {
 	t.Parallel()

@@ -3,7 +3,9 @@ package driftstack
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -292,6 +294,45 @@ func TestProfiles_Delete_Permanent(t *testing.T) {
 	for i := range want {
 		if queries[i] != want[i] {
 			t.Errorf("call %d query=%q, want %q", i, queries[i], want[i])
+		}
+	}
+}
+
+// B-1171 — Restore with &RestoreProfileOptions{ConfirmCopy: true} sends the
+// body {"confirm_copy":true}; a plain Restore (and ConfirmCopy: false, and a
+// nil option) sends no body, so the wire is unchanged for existing callers.
+func TestProfiles_Restore_ConfirmCopy(t *testing.T) {
+	t.Parallel()
+	var bodies []string
+	_, client := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/profiles/prof_x/restore" {
+			t.Errorf("unexpected: %s %s", r.Method, r.URL.Path)
+		}
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"prof_x"}`))
+	})
+	ctx := context.Background()
+	if _, err := client.Profiles.Restore(ctx, "prof_x", &RestoreProfileOptions{ConfirmCopy: true}); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := client.Profiles.Restore(ctx, "prof_x"); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := client.Profiles.Restore(ctx, "prof_x", &RestoreProfileOptions{ConfirmCopy: false}); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if _, err := client.Profiles.Restore(ctx, "prof_x", nil); err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	want := []string{`{"confirm_copy":true}`, "", "", ""}
+	if len(bodies) != len(want) {
+		t.Fatalf("bodies=%q, want %q", bodies, want)
+	}
+	for i := range want {
+		if strings.TrimSpace(bodies[i]) != want[i] {
+			t.Errorf("call %d body=%q, want %q", i, bodies[i], want[i])
 		}
 	}
 }

@@ -111,7 +111,7 @@ func TestAReadThatShowsAPlaceholderSaysSo(t *testing.T) {
 	}
 }
 
-// B-147 — a read whose text could not be checked in time says so in Withheld,
+// A read whose text could not be checked in time says so in Withheld,
 // and its Value is JSON null, not a note; every other result has no Withheld.
 func TestAReadThatWasWithheldSaysSoAndHasANullValue(t *testing.T) {
 	t.Parallel()

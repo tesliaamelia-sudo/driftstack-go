@@ -15,13 +15,13 @@ import (
 
 var stepFieldsByKind = map[string][]string{
 	"navigate":         {"kind", "url"},
-	"interact":         {"kind", "action", "selector", "value", "value_omitted", "sensitive", "frame"},
+	"interact":         {"kind", "action", "selector", "value", "value_omitted", "sensitive", "frame", "double", "text_match", "timeoutMs"},
 	"wait":             {"kind", "condition", "selector", "timeoutMs", "frame", "url"},
 	"capture":          {"kind", "capture", "frame"},
 	"scroll":           {"kind", "direction", "amount_px", "amount"},
 	"behavioral_pause": {"kind", "duration_ms", "reading_word_count"},
 	"back":             {"kind"},
-	"extract":          {"kind", "selector", "body", "attribute", "property", "all", "index", "frame"},
+	"extract":          {"kind", "selector", "body", "attribute", "property", "all", "index", "frame", "timeoutMs"},
 	"tap_at":           {"kind", "x", "y"},
 	"dialog":           {"kind", "action", "text"},
 }
@@ -34,6 +34,9 @@ func TestEveryKindOfStepSendsOnlyItsOwnFields(t *testing.T) {
 		{Kind: "navigate", URL: "https://shop.example.com/"},
 		{Kind: "interact", Action: "type", Selector: "#q", Value: "lamp", Sensitive: true, Frame: []int{0}},
 		{Kind: "interact", Action: "tap", Selector: "#go", FramePath: []FrameLevel{FrameBySrc("pay.example")}},
+		{Kind: "interact", Action: "tap", Selector: "#name", Double: true},
+		{Kind: "interact", Action: "type", TextMatch: "City", Value: "Lyndhurst"},
+		{Kind: "interact", Action: "tap", Selector: "#late", TimeoutMs: n(2000)},
 		{Kind: "wait", Condition: "selector_visible", Selector: "#r", TimeoutMs: n(5000), Frame: []int{0}},
 		{Kind: "wait", Condition: "url_matches", URL: "/order/confirmed", TimeoutMs: n(5000)},
 		{Kind: "capture", Capture: "dom_snapshot", Frame: []int{1}},
@@ -44,6 +47,7 @@ func TestEveryKindOfStepSendsOnlyItsOwnFields(t *testing.T) {
 		{Kind: "extract", Selector: "li a", Attribute: "href", All: true, Frame: []int{0}},
 		{Kind: "extract", Selector: "li", Index: n(0)},
 		{Kind: "extract", Selector: "#pw", Property: "value"},
+		{Kind: "extract", Selector: "#price", TimeoutMs: n(0)},
 		{Kind: "extract", Body: true},
 		{Kind: "tap_at", X: n(10), Y: n(0)},
 		{Kind: "dialog", Action: "accept", Text: &text},

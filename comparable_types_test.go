@@ -32,13 +32,14 @@ import (
 
 // lastPublishedRelease is the release comparableAtLastPublishedRelease was
 // measured on.
-const lastPublishedRelease = "0.6.0"
+const lastPublishedRelease = "0.7.0"
 
 // comparableAtLastPublishedRelease is every exported type that was comparable
-// in the module as published at v0.6.0: the packages/sdk-go source the v0.6.0
-// tag was mirrored from, type-checked with go/types on 2026-10-03, 96 types.
-// (v0.5.0 had 99; AgentIntent, AgentIntentResult and AgentStepEvent stopped
-// being comparable in v0.6.0, as its Migration note says.)
+// in the module as published at v0.7.0: the tree the v0.7.0 tag of
+// github.com/driftstackdev/driftstack-go holds, type-checked with go/types on
+// 2026-10-23, 96 types, the same set as v0.6.0 (measured 2026-10-03). (v0.5.0
+// had 99; AgentIntent, AgentIntentResult and AgentStepEvent stopped being
+// comparable in v0.6.0, as its Migration note says.)
 // Re-measure it after each release: `go test -run TestComparableTypes -v`
 // logs the list for the current source.
 var comparableAtLastPublishedRelease = []string{

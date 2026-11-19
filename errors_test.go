@@ -427,7 +427,7 @@ func TestSessionNotReadyIsARetryableConflictWithItsWait(t *testing.T) {
 
 func TestMaintenanceIsARetryable503WithItsWindowEnd(t *testing.T) {
 	t.Parallel()
-	// B-292-h: every machine that could run a new session is in a booked
+	// Every machine that could run a new session is in a booked
 	// maintenance window. Nothing was created, so it is retryable after Until.
 	body := []byte(`{"type":"https://errors.driftstack.dev/maintenance","title":"Maintenance","status":503,"detail":"This machine is in maintenance until 14:30 UTC; please try again then.","code":"maintenance","retryable":true,"until":"2026-10-14T14:30:00.000Z","retry_after_seconds":1200}`)
 	err := errorFromResponse(503, body, "1200")

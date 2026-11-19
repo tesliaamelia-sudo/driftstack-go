@@ -145,6 +145,49 @@ type AccountProxyMetadata struct {
 	// reading by this: it is a stored measurement, not one your request made, and
 	// a reading you cannot date should be treated as stale rather than current.
 	OsFingerprintAt *string `json:"os_fingerprint_at"`
+	// LastCheck is the last check of this proxy, whichever check ran it (a
+	// quick or full TestProxy, or Driftstack's background re-check), or nil
+	// when none has run since its address, scheme or credentials last changed,
+	// and from a server that does not send it.
+	LastCheck *AccountProxyLastCheck `json:"last_check,omitempty"`
+	// ExitNetwork is the kind of network ExitObserved's address belongs to,
+	// looked up when the answer is built; nil when there is no observed exit
+	// or the server does not send it. A hint, not a final answer.
+	ExitNetwork *AccountProxyExitNetwork `json:"exit_network,omitempty"`
+}
+
+// AccountProxyExitNetwork — Class is one of "home_office", "mobile",
+// "datacenter", "vpn_proxy", "icloud_relay", "tor" (reserved) or "unknown";
+// Basis is "asn-list", "as-name", "default" or "none". Asn, AsOrg and
+// DataVersion are nil when not known.
+type AccountProxyExitNetwork struct {
+	Class       string  `json:"class"`
+	Basis       string  `json:"basis"`
+	Asn         *int    `json:"asn"`
+	AsOrg       *string `json:"as_org"`
+	DataVersion *string `json:"data_version"`
+}
+
+// AccountProxyLastCheck is AccountProxyMetadata.LastCheck. CheckedAt is when it
+// finished (RFC 3339). OK is whether the proxy was usable; Reason is nil then,
+// and otherwise one closed token (treat an unknown one as "failed"). Via is
+// "quick", "full" or "background". The next field says where it was
+// measured: "device" (where the session's browser runs) or "server"
+// (Driftstack's servers).
+// SetupMs is the whole check's time and RttMs one round trip through the
+// proxy, each nil when not measured; Speed is "fast", "ok" or "slow" from
+// RttMs alone, nil without it. Stale is true when CheckedAt is more than 12
+// hours before the request, or more than 10 minutes after it.
+type AccountProxyLastCheck struct {
+	CheckedAt string  `json:"checked_at"`
+	OK        bool    `json:"ok"`
+	Reason    *string `json:"reason"`
+	Via       string  `json:"via"`
+	Vantage   string  `json:"vantage"`
+	RttMs     *int    `json:"rtt_ms"`
+	SetupMs   *int    `json:"setup_ms"`
+	Speed     *string `json:"speed"`
+	Stale     bool    `json:"stale"`
 }
 
 // AccountProxySaveChange is one thing a save changed in the proxy that was
@@ -203,6 +246,15 @@ type AccountProxyTestResult struct {
 	LatencyMs int    `json:"latency_ms,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	NotRun    string `json:"not_run,omitempty"`
+	// InconclusiveKind is set only when Driftstack's own SOCKS5 quick
+	// check reached no result at all (a launch is never refused for it):
+	// "no_answer" (nothing came back from the proxy's address; Reason says what
+	// to check) or "own_side" (the check could not tell: it failed on
+	// Driftstack's side, or nothing came back but not clearly enough to say the
+	// proxy gave no answer, for example a name with several addresses; it says
+	// nothing either way about the proxy). Empty on every other result and from
+	// an older server.
+	InconclusiveKind string `json:"inconclusive_kind,omitempty"`
 	// MeasuredFrom is the older name for MeasuredBy below.
 	//
 	// Deprecated: superseded by MeasuredBy (2026-09-21). Still sent with its
@@ -401,12 +453,38 @@ func (r *EgressResource) UpdateProxy(ctx context.Context, proxyID string, body m
 	return &out, nil
 }
 
-// DeleteProxy removes a saved proxy by id.
-func (r *EgressResource) DeleteProxy(ctx context.Context, proxyID string) error {
-	return r.client.do(ctx, requestOptions{
+// DeleteProxyOptions carries optional per-call flags for DeleteProxy.
+// IfUnused deletes the proxy only if no profile (not counting the Trash) uses
+// it; otherwise nothing changes and the server answers 409 with code
+// "proxy_used_by_profiles" and profiles_using. Force always deletes and
+// detaches. Setting both is a 400. A server older than IfUnused ignores it
+// and deletes anyway.
+type DeleteProxyOptions struct {
+	Force    bool
+	IfUnused bool
+}
+
+// DeleteProxy removes a saved proxy by id. By default the delete also
+// detaches every profile that used it (proxy_choice "detached" until another
+// proxy is chosen); an optional *DeleteProxyOptions sets Force or IfUnused.
+func (r *EgressResource) DeleteProxy(ctx context.Context, proxyID string, opts ...*DeleteProxyOptions) error {
+	req := requestOptions{
 		method: "DELETE",
 		path:   "/v1/account/me/proxies/" + url.PathEscape(proxyID),
-	})
+	}
+	if len(opts) > 0 && opts[0] != nil {
+		q := url.Values{}
+		if opts[0].Force {
+			q.Set("force", "true")
+		}
+		if opts[0].IfUnused {
+			q.Set("if_unused", "true")
+		}
+		if len(q) > 0 {
+			req.query = q
+		}
+	}
+	return r.client.do(ctx, req)
 }
 
 // TestProxy runs a server-side reachability probe (SSRF-guarded) of a

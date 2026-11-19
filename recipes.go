@@ -29,14 +29,18 @@ type Recipe struct {
 	// Notice is set on a recipe when any step comes from the session's stored
 	// copy (the session ended, or the server restarted while it ran): those
 	// steps have no typed values, selector words cut and addresses cut to
-	// their site, so they may need to be re-recorded before a replay.
+	// their site, so they are not a full record of what ran.
 	Notice string `json:"notice,omitempty"`
 }
 
 // RecipeDetail is the public recipe returned by Get. It embeds the list
 // metadata and adds the ordered IntentLog. Sensitive type steps retain their
-// selector and sensitive marker but omit the optional value; exact replay
-// values stay encrypted server-side.
+// selector and sensitive marker but omit the optional value. The detail is a
+// display copy: in every string of every step the secret parts of an address
+// (a password in it, a secret query value) read as [redacted]. There is no
+// server-side recipe replay; a step that relied on a password inside an
+// address does not replay from this copy: supply the credential again or use
+// a saved credential.
 type RecipeDetail struct {
 	Recipe
 	IntentLog []json.RawMessage `json:"intent_log"`

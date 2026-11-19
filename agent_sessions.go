@@ -81,6 +81,31 @@ type AgentResponseWarning struct {
 	Message string `json:"message"`
 }
 
+// AgentSessionTimings is AgentSession.Timings: how the session's start was
+// spent, so a caller can tell the time on its own side from the time on ours.
+// Timestamps are ISO-8601; durations are whole milliseconds counted from
+// RequestedAt.
+type AgentSessionTimings struct {
+	// RequestedAt is when the server accepted the create request (equals
+	// CreatedAt).
+	RequestedAt string `json:"requested_at"`
+	// AllocatedAt is when the session was picked up and its browser began
+	// starting; time spent waiting for a place counts before this. Nil until
+	// then, and on a session that was never picked up.
+	AllocatedAt *string `json:"allocated_at"`
+	// DeviceReadyAt is when the session's browser was reported ready (the
+	// same instant as ReadyAt). Nil until then, and on a session that failed
+	// to start.
+	DeviceReadyAt *string `json:"device_ready_at"`
+	// AllocationMs is the milliseconds from RequestedAt to AllocatedAt; nil
+	// while AllocatedAt is nil.
+	AllocationMs *int `json:"allocation_ms"`
+	// ReadyMs is the milliseconds from RequestedAt to DeviceReadyAt; nil while
+	// DeviceReadyAt is nil. ReadyMs - AllocationMs is the time spent starting
+	// the browser.
+	ReadyMs *int `json:"ready_ms"`
+}
+
 // AgentSession is the read envelope returned by Create / Get / and as
 // the .Session field of every Message response.
 type AgentSession struct {
@@ -100,7 +125,11 @@ type AgentSession struct {
 	// another way, when no reason was stated, and on older servers. Read a value
 	// you do not recognise as nil.
 	CustomerCloseReason *string `json:"customer_close_reason,omitempty"`
-	ProvisioningDetail  *string `json:"provisioning_detail,omitempty"`
+	// CloseConditions lists the conditions this server's Close can
+	// close under; "only_if_stale" when CloseOptions.OnlyIfStale is honoured.
+	// Nil on older servers, which ignore that option and close anyway.
+	CloseConditions    []string `json:"close_conditions,omitempty"`
+	ProvisioningDetail *string  `json:"provisioning_detail,omitempty"`
 	// Ready is whether the session's browser has finished starting: true once
 	// the session has reported it ready. Status reads "active" from
 	// the moment the session is created, before that. Wait for IsReady before
@@ -113,9 +142,12 @@ type AgentSession struct {
 	// ReadyAt is when the session reported its browser ready (ISO-8601); nil
 	// until then, on a session that never became ready, on one that never
 	// reports, and from an older server.
-	ReadyAt              *string `json:"ready_at,omitempty"`
-	TokenBudgetTotal     int     `json:"token_budget_total"`
-	TokenBudgetRemaining int     `json:"token_budget_remaining"`
+	ReadyAt *string `json:"ready_at,omitempty"`
+	// Timings says how the session's start was spent, from timestamps the
+	// server records on its own clock; nil from an older server.
+	Timings              *AgentSessionTimings `json:"timings,omitempty"`
+	TokenBudgetTotal     int                  `json:"token_budget_total"`
+	TokenBudgetRemaining int                  `json:"token_budget_remaining"`
 	// TranscriptLength is how many entries the session has written in all,
 	// including entries since dropped from its live history
 	// (History.EntriesDropped): it never goes down. The newest entry is number
@@ -140,9 +172,25 @@ type AgentSession struct {
 	// Model is the Claude model the AI runs for this session (set at create;
 	// defaults to "claude-sonnet-5-5").
 	Model string `json:"model"`
+	// TurnModel is the model that ran this session's latest AI turn, for
+	// example "claude-sonnet-5" or "gpt-5.6-luna". It can differ from Model,
+	// which is the Claude model the session was created with: a session on the
+	// standard model has its turns run by that model. Nil until the session's
+	// first AI turn has used the model, and from older servers.
+	TurnModel *string `json:"turn_model,omitempty"`
+	// TurnProvider is the provider of the model that ran this session's latest
+	// AI turn: "anthropic" or "openai". Nil exactly when TurnModel is nil. New
+	// values may be added. Nil from older servers.
+	TurnProvider *string `json:"turn_provider,omitempty"`
 	// StopOnExitIPChange is whether the session stops when its exit IP
 	// changes (set at create; default false).
 	StopOnExitIPChange bool `json:"stop_on_exit_ip_change"`
+	// TypingSpeedMultiplier is the typing speed this session types at, fixed
+	// when it started (1 natural, 3 the slowest). Nil when the phone it runs
+	// on did not take the profile's typing-speed setting, or the server has
+	// none; then TypingSpeedNote says why, when the profile asked for slower.
+	TypingSpeedMultiplier *float64 `json:"typing_speed_multiplier,omitempty"`
+	TypingSpeedNote       string   `json:"typing_speed_note,omitempty"`
 	// NetworkDetail says whether the create asked for this session's network
 	// request detail (CreateAgentSessionRequest.NetworkDetail), whether it is
 	// served, and why not. Set on Get and on the Create answer only; nil on
@@ -171,6 +219,15 @@ type AgentSession struct {
 	// has the ended one's configuration and none of its history. Nil from
 	// older servers.
 	ResumedFrom *string `json:"resumed_from,omitempty"`
+	// Region is the region the machine this session is or was placed on is
+	// listed in now (its current stored region label, not a value stored with
+	// the session): "us", "eu", or "unk" when the session is not placed yet
+	// or its region is not known.
+	// Says nothing else about the machine. Only on your own session answers
+	// (Create, Reopen, Get, each row of List), and only where the deployment
+	// has it on for your account; nil otherwise and from older servers. Read a
+	// value you do not recognise as "unk".
+	Region *string `json:"region,omitempty"`
 	// PairModeState is nil unless the session is a desktop-app "pair"
 	// session, where it says whether a person has taken over from the AI.
 	//
@@ -204,11 +261,32 @@ type AgentSession struct {
 	// so this can be smaller than the 64 MiB per-file maximum. Set by Get while
 	// the session is running and has reported it; nil means not known.
 	UploadMaxFileBytes *int64 `json:"upload_max_file_bytes,omitempty"`
+	// Viewport is the phone's page viewport for this session in the phone's
+	// CSS pixels (window.innerWidth x window.innerHeight, for example 402 x 714):
+	// the coordinate space taps and clicks on the live screen are given in. Fixed
+	// for the session's lifetime; each side is a whole number from 1 to 4096.
+	// Set only by Get; nil until it is known (normally as the session starts),
+	// after the session has ended, and from an older server.
+	Viewport *AgentSessionViewport `json:"viewport,omitempty"`
 	// The structured reason a session degraded or failed. nil when nothing has
 	// gone wrong. Carries Severity, CustomerActionable and Retryable, which is
 	// what a caller needs to decide whether to surface the failure to a human or
 	// simply try again — none of which was reachable from Go before.
 	ErrorEvent *AgentSessionErrorEvent `json:"error_event,omitempty"`
+	// Humanize (B-3589) — only on the create answer, and only where the
+	// deployment offers human-like timing and the create asked for it. Nil on
+	// every other answer and from older servers.
+	Humanize *AgentSessionHumanize `json:"humanize,omitempty"`
+}
+
+// AgentSessionHumanize says whether human-like timing was asked for and
+// applied: Requested is true for a create that sent humanize: true; Applied is
+// true when the phone the session runs on applies it; Note says why not when it
+// was asked for and not applied (the session then runs with its usual timing).
+type AgentSessionHumanize struct {
+	Requested bool    `json:"requested"`
+	Applied   bool    `json:"applied"`
+	Note      *string `json:"note,omitempty"`
 }
 
 // IsReady reports whether the session's browser has finished starting: Ready,
@@ -247,6 +325,13 @@ type AgentSessionCapabilityReport struct {
 	ExitTimezone       *string  `json:"exit_timezone"`
 	WebRTCCandidateIPs []string `json:"webrtc_candidate_ips"`
 	ObservedAt         *string  `json:"observed_at"`
+}
+
+// AgentSessionViewport is AgentSession.Viewport: width and height in the
+// phone's CSS pixels, each a whole number from 1 to 4096.
+type AgentSessionViewport struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
 }
 
 // AgentSessionErrorEvent is the structured failure report for a session.
@@ -300,8 +385,9 @@ type CreateAgentSessionRequest struct {
 	// ('ai': the AI plans and runs each message). "manual" records messages
 	// for a person driving the browser; "pair" lets a person take over.
 	Mode string `json:"mode,omitempty"`
-	// Model is the Claude model the AI runs. Empty string omits the field so
-	// the server applies its default ("claude-sonnet-5-5").
+	// Model is the Claude model named for the session. Empty string omits the
+	// field: the session's model then reads "claude-sonnet-5-5" and the server
+	// applies the account's standard model (see the create request).
 	// Valid: "claude-sonnet-5-5" | "claude-haiku-5-5" | "claude-fable-5-1" |
 	// "claude-opus-5-5" | "claude-opus-5" | "claude-sonnet-5" |
 	// "claude-opus-4-8" | "claude-opus-4-7" | "claude-sonnet-4-6" |
@@ -350,6 +436,7 @@ type CreateAgentSessionRequest struct {
 	// Supply it only when you know the proxy's true physical location better
 	// than IP geolocation; coordinates diverging from the exit country make
 	// the fingerprint internally inconsistent (a detection signal).
+	// Explicit geolocation is not applied yet; the session uses the proxy exit location.
 	Geolocation *SessionGeolocation `json:"geolocation,omitempty"`
 	// End the session if its exit IP changes mid-run. When true, the first
 	// exit IP seen for the session is remembered and the session stops the
@@ -509,7 +596,7 @@ type AgentMessageResponse struct {
 	// Five say the session is PAUSED, and nothing carries on until
 	// it is resumed (Resume, or the live view's Resume button):
 	//
-	//	"challenge_solver_pending"   a verification check was handed to your configured solver; when the page clears, resume and send "continue"
+	//	"challenge_solver_pending"   not sent: Driftstack does not solve checks; if you ever see it, treat it as a check that needs a person
 	//	"challenge_customer_handoff" a verification check needs a person; solve it in the live view, resume, send "continue"
 	//	"verification_email"         the site sent a code by email; enter it in the live view, resume, send "continue"
 	//	"verification_sms"           the site sent a code by text message; the same
@@ -552,6 +639,88 @@ type AgentMessageResponse struct {
 	Usage *AgentUsage `json:"usage,omitempty"`
 }
 
+// AgentMessageStillRunning is the 202 body of a plain (non-streamed)
+// POST /v1/agent-sessions/{id}/message whose turn has started and has not
+// ended near the gateway's 60-second limit (the OpenAPI
+// AgentMessageStillRunning; available when enabled for your account). The
+// turn goes on: nothing failed and nothing was refused.
+//
+// Message never returns this: it reads the event stream, which never gets
+// this answer. The type is for code that calls the route over plain HTTP.
+// Send the same request again with the same Idempotency-Key at most once
+// every RetryAfterSeconds, never faster.
+type AgentMessageStillRunning struct {
+	// Kind is always "still-running".
+	Kind string `json:"kind"`
+	// Code is always "message_still_running".
+	Code      string `json:"code"`
+	SessionID string `json:"session_id"`
+	// ElapsedMs is the milliseconds since the message reached the server.
+	ElapsedMs int `json:"elapsed_ms"`
+	// TranscriptLengthAtStart is the session's transcript_length before this
+	// message; this turn's transcript entries are numbered from it on.
+	TranscriptLengthAtStart int `json:"transcript_length_at_start"`
+	// FinalResult is "same_idempotency_key" (send the same request again
+	// with the same key for the stored answer) or "transcript_only" (no key
+	// was sent; read the session transcript).
+	FinalResult string `json:"final_result"`
+	// RetryAfterSeconds is set only when FinalResult is
+	// "same_idempotency_key": the same number as the Retry-After header, the
+	// earliest a same-key retry is worth sending. Nil otherwise.
+	RetryAfterSeconds *int `json:"retry_after_seconds,omitempty"`
+	// Detail says what to do next, in plain sentences. Open text: show it,
+	// do not match on it.
+	Detail string `json:"detail"`
+}
+
+// AgentStepsStillRunning is the 202 body of a plain (non-streamed)
+// POST /v1/agent-sessions/{id}/steps whose steps have started and have not
+// ended near the gateway's 60-second limit (the OpenAPI
+// AgentStepsStillRunning). The steps go on: nothing failed and nothing was
+// refused.
+//
+// RunSteps never returns this: it reads the event stream, which never gets
+// this answer. The type is for code that calls the route over plain HTTP.
+// Send the same request again with the same Idempotency-Key at most once
+// every RetryAfterSeconds, never faster.
+type AgentStepsStillRunning struct {
+	// Kind is always "still-running".
+	Kind string `json:"kind"`
+	// Code is always "steps_still_running".
+	Code      string `json:"code"`
+	SessionID string `json:"session_id"`
+	// StepsTotal is how many steps the call sent (1 or more).
+	StepsTotal int `json:"steps_total"`
+	// StepsCompleted is how many of them have ended so far.
+	StepsCompleted int `json:"steps_completed"`
+	// RunningStepIndex is the index (from 0) of the step running now. Nil
+	// when no step is between its start and its end at this moment.
+	RunningStepIndex *int `json:"running_step_index,omitempty"`
+	// ResultsSoFar is set on the first answer only: the result rows of the
+	// steps that have ended, as a finished call would list them. Nil on the
+	// answer to a same-key retry.
+	ResultsSoFar []AgentIntentResult `json:"results_so_far,omitempty"`
+	// ElapsedMs is the milliseconds since the call reached the server.
+	ElapsedMs int `json:"elapsed_ms"`
+	// EndsWithinSeconds is an upper bound, not an estimate: the steps have
+	// ended by then at the latest.
+	EndsWithinSeconds int `json:"ends_within_seconds"`
+	// TranscriptLengthAtStart is the session's transcript_length before
+	// this call.
+	TranscriptLengthAtStart int `json:"transcript_length_at_start"`
+	// FinalResult is "same_idempotency_key" (send the same request again
+	// with the same key for the stored result) or "transcript_only" (no key
+	// was sent; the per-step results cannot be read later).
+	FinalResult string `json:"final_result"`
+	// RetryAfterSeconds is set only when FinalResult is
+	// "same_idempotency_key": the same number as the Retry-After header, the
+	// earliest a same-key retry is worth sending. Nil otherwise.
+	RetryAfterSeconds *int `json:"retry_after_seconds,omitempty"`
+	// Detail says what to do next, in plain sentences. Open text: show it,
+	// do not match on it.
+	Detail string `json:"detail"`
+}
+
 // AgentIntent is one step the agent planned. Kind is "navigate", "interact",
 // "wait", "capture", "scroll", "behavioral_pause", "back", "extract" or
 // "tap_at"; only the fields for that kind are set. The set of kinds is open:
@@ -580,15 +749,40 @@ type AgentIntent struct {
 	Value        string `json:"value,omitempty"`
 	ValueOmitted bool   `json:"value_omitted,omitempty"`
 	Sensitive    bool   `json:"sensitive,omitempty"`
+	// Double, only on a "tap" step, performs a double tap, as on an iPhone:
+	// it selects a word in a text field. Only on a text field: an editable
+	// input of type text, search, email, url, tel, password or number (or
+	// none), a textarea, or an editable area, not inside a link or a button.
+	// On any other element (a date, time, file, colour or range input, a
+	// drop-down or list, a field inside a link), on a field the session cannot
+	// confirm is a text field, on a step that would need approval (even one an
+	// earlier approval covers), or on a session whose browser cannot
+	// double-tap, the step is not run and nothing is sent. False (the default)
+	// is one tap.
+	Double bool `json:"double,omitempty"`
+	// TextMatch, a preview only on an account the preview is switched on for
+	// and only on a "tap" or a "type" with no Selector: the visible label of
+	// the control to act on (1 to 120 characters; matched exactly, ignoring
+	// case and runs of white space, among the controls the page shows). No
+	// match fails the step with "text_match_not_found", several with
+	// "text_match_ambiguous".
+	TextMatch string `json:"text_match,omitempty"`
 	// wait: Condition is "idle" | "selector_visible" (Selector for the latter)
 	// — or "url_matches", a preview only on an account the preview is switched
 	// on for (on any other the step is not run, as before): the wait ends once
 	// the page address contains URL, exactly as written (case counts; plain
 	// text, never a pattern; as the browser writes the address: printable
-	// ASCII, a space or other letter percent-encoded; 1 to 4,096 characters;
+	// ASCII, a space or any other character percent-encoded; 1 to 4,096 characters;
 	// never beside Selector or Frame).
 	Condition string `json:"condition,omitempty"`
-	TimeoutMs *int   `json:"timeoutMs,omitempty"`
+	// TimeoutMs is how long a "wait" waits — and, on a server whose step
+	// element timeout is switched on, how long a "tap" or "type" interact by
+	// Selector, or an "extract" by Selector on the page itself (no Frame),
+	// waits for its element to appear: 0 to 30000 milliseconds, never beside
+	// TextMatch. On any other interact or extract it is a 400 naming
+	// steps.<i>.timeoutMs; where the switch is off the server drops it, as any
+	// field a step's kind does not take. Nil sends none.
+	TimeoutMs *int `json:"timeoutMs,omitempty"`
 	// capture: "screenshot" | "dom_snapshot" | "pdf".
 	Capture string `json:"capture,omitempty"`
 	// Frame, only on a "dom_snapshot" capture, a whole-page "extract"
@@ -641,9 +835,11 @@ type AgentIntent struct {
 	// reads what the element holds NOW — one of "value", "checked",
 	// "selected", "selectedIndex", "outerHTML", "innerHTML", "textContent",
 	// "name", "id", "type", "autocomplete", "placeholder", "disabled",
-	// "readOnly", "required" — into the result's Value; any other name is a
-	// 400. Only on a session whose browser can read a live property; on any
-	// other the step fails unsent.
+	// "readOnly", "required", "innerText", "href", "src" — into the result's
+	// Value; any other name is a 400. Only on a session whose browser can read
+	// a live property (for "innerText", "href" and "src", one that says it
+	// reads those too; "href" and "src" are the resolved, absolute address); on
+	// any other the step fails unsent.
 	Body      bool   `json:"body,omitempty"`
 	Attribute string `json:"attribute,omitempty"`
 	Property  string `json:"property,omitempty"`
@@ -656,7 +852,11 @@ type AgentIntent struct {
 	// Body or Property, reads the element at that position among every match,
 	// counting from 0 in page order, as a read of one element (0 to 999; a
 	// position the selector does not reach fails the step). Nil reads the
-	// first match. A step you send with RunSteps only.
+	// first match. A step you send with RunSteps only. On an interact "tap" or
+	// "type" with a Selector and no Frame (a preview, only on an account the
+	// preview is switched on for): act on the match at that position, the
+	// same position an extract reads; if the list changes before the step
+	// acts it fails with nothing done (read the list again first).
 	Index *int `json:"index,omitempty"`
 	// tap_at: the point tapped, in viewport pixels from the top-left corner.
 	X *int `json:"x,omitempty"`
@@ -752,9 +952,10 @@ type AgentStepWarning struct {
 // Value with ValueTruncated for an "extract" with a Property, and Values with
 // Truncated for an "extract" with All),
 // "failure" (Reason, and Diagnosis on current servers) or
-// "confirmation_required": the agent stopped BEFORE a purchase, a payment or
-// an account deletion and is waiting for your approval (Category,
-// MatchedText). Approve it by sending the next message with
+// "confirmation_required": the account's purchase check (purchase_check_mode)
+// held a purchase, a payment or an account deletion, and the agent is waiting
+// for your approval (Category, MatchedText). Approve it by sending the next
+// message with
 // ApproveConsequentialActions: []ConsequentialActionApproval{ApprovalFor(r)}.
 // Kind and Category are open sets. It holds an AgentIntent, so like that type
 // it cannot be compared with == or used as a map key.
@@ -773,6 +974,9 @@ type AgentIntentResult struct {
 	// UTF-16 code units.
 	Value          json.RawMessage `json:"value,omitempty"`
 	ValueTruncated *bool           `json:"value_truncated,omitempty"`
+	// TextTruncated is true on an "extract" whose text comes back in Summary (a
+	// read of text or of an attribute) when that text was cut; nil otherwise.
+	TextTruncated *bool `json:"text_truncated,omitempty"`
 	// ShowsPlaceholder is true only on an "extract" whose read — Value, or the
 	// text in Summary — has a saved credential or session secret Driftstack
 	// typed replaced by its placeholder ("{{credential:cred_…}}"). The field
@@ -1436,8 +1640,17 @@ func transcriptClosedByServer(data []byte) error {
 // switched_account or app_quit; the server refuses any other value with a
 // 400 and closes nothing. It is stored as the session's CustomerCloseReason by
 // the call that actually closes it. Empty = no reason stated.
+//
+// OnlyIfStale closes the session only when the machine running it
+// reported it and then went quiet for more than 35 seconds. Otherwise the
+// server answers 409 (Problem["code"] == "session_not_stale",
+// Problem["liveness"] "fresh" or "unknown") and nothing is closed. A server
+// older than the option IGNORES it and closes the session anyway: set it only
+// when the session you just read has CloseConditions including
+// "only_if_stale".
 type CloseOptions struct {
-	Reason string
+	Reason      string
+	OnlyIfStale bool
 }
 
 // Close ends the agent session and its browser (idempotent). Close every
@@ -1449,7 +1662,16 @@ func (r *AgentSessionsResource) Close(ctx context.Context, agentSessionID string
 	var q url.Values
 	for _, o := range opts {
 		if o.Reason != "" {
-			q = url.Values{"reason": []string{o.Reason}}
+			if q == nil {
+				q = url.Values{}
+			}
+			q.Set("reason", o.Reason)
+		}
+		if o.OnlyIfStale {
+			if q == nil {
+				q = url.Values{}
+			}
+			q.Set("only_if_stale", "1")
 		}
 	}
 	return r.client.do(ctx, requestOptions{
