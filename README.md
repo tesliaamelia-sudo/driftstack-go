@@ -1,5 +1,4 @@
 # Driftstack Go SDK
-
 iPhone Safari browser automation, called from Go. Single-package, zero non-stdlib runtime dependencies, context-aware throughout.
 
 > **Status:** published as a tagged pre-1.0 module. Commit `go.mod` and `go.sum` for reproducible deployments.
